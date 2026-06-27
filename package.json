@@ -1,0 +1,23 @@
+{
+  "name": "gupaio-agent",
+  "version": "1.0.0",
+  "description": "轻量智能投研中台 — MVP",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "eblert-chen",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "better-sqlite3": "^12.11.1",
+    "ccxt": "^4.5.58",
+    "express": "^5.2.1",
+    "fast-xml-parser": "^5.9.3",
+    "https-proxy-agent": "^9.1.0",
+    "undici": "^8.5.0",
+    "ws": "^8.21.0"
+  }
+}

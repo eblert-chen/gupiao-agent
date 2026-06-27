@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 财经问答</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Segoe UI',system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;min-height:100vh;display:flex;justify-content:center;align-items:center;padding:16px}
+.container{width:100%;max-width:720px;background:#1e293b;border-radius:16px;border:1px solid #334155;overflow:hidden;display:flex;flex-direction:column;height:90vh;max-height:800px}
+.header{background:#0f172a;padding:16px 20px;border-bottom:1px solid #334155;display:flex;align-items:center;gap:12px}
+.header h1{font-size:18px;font-weight:600;color:#f8fafc}
+.header .badge{font-size:11px;background:rgba(59,130,246,0.15);color:#60a5fa;padding:3px 10px;border-radius:12px}
+.provider-select{display:flex;align-items:center;gap:6px;margin-left:auto}
+.provider-select select{padding:4px 8px;border-radius:6px;border:1px solid #475569;background:#1e293b;color:#cbd5e1;font-size:12px}
+.chat-area{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+.chat-area .welcome{text-align:center;color:#64748b;padding:40px 0}
+.chat-area .welcome h2{font-size:15px;margin-bottom:8px}
+.chat-area .welcome p{font-size:13px}
+.msg{max-width:85%;padding:12px 16px;border-radius:12px;font-size:14px;line-height:1.6;animation:fadeIn .3s}
+.msg.user{background:#2563eb;color:#fff;align-self:flex-end;border-bottom-right-radius:4px}
+.msg.ai{background:#334155;color:#e2e8f0;align-self:flex-start;border-bottom-left-radius:4px}
+.msg.ai pre{background:#0f172a;padding:12px;border-radius:8px;overflow-x:auto;margin:8px 0;font-size:12px}
+.msg.ai code{font-size:12px;background:#0f172a;padding:2px 6px;border-radius:4px}
+.msg.ai a{color:#60a5fa}
+.loading{display:flex;align-items:center;gap:8px;color:#64748b;font-size:13px;padding:8px 16px}
+.loading-spinner{width:16px;height:16px;border:2px solid #334155;border-top:2px solid #60a5fa;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.input-area{padding:12px 16px;border-top:1px solid #334155;display:flex;gap:8px;background:#0f172a}
+.input-area textarea{flex:1;padding:10px 14px;border-radius:10px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;font-size:14px;resize:none;outline:none;font-family:inherit;min-height:44px;max-height:120px}
+.input-area textarea:focus{border-color:#3b82f6}
+.input-area textarea::placeholder{color:#64748b}
+.input-area button{padding:10px 20px;border-radius:10px;border:none;background:#2563eb;color:#fff;font-size:14px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .2s}
+.input-area button:hover{background:#1d4ed8}
+.input-area button:disabled{background:#475569;cursor:not-allowed}
+.error{color:#f87171;font-size:13px;padding:8px 16px;background:rgba(220,38,38,0.1);border-radius:8px}
+.tips{font-size:11px;color:#475569;text-align:center;padding:6px}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>🤖 AI 财经问答</h1>
+    <span class="badge">RAG · 知识库</span>
+	    <div class="provider-select">
+	      <select id="provider">
+	        <option value="deepseek" selected>DeepSeek</option>
+	        <option value="openai">GPT</option>
+	        <option value="auto">自动</option>
+	      </select>
+	    </div>
+	    <button id="new-chat-btn" style="padding:4px 12px;border-radius:6px;border:1px solid #475569;background:transparent;color:#cbd5e1;font-size:13px;cursor:pointer;margin-left:8px;">+ 新对话</button>
+	  </div>
+
+  <div class="chat-area" id="chat-area">
+    <div class="welcome">
+      <h2>👋 基于财经新闻的 AI 助手</h2>
+      <p>问我任何关于股票、市场、财经的问题</p>
+      <p class="tips" style="margin-top:12px">例如："NVDA最近有什么利好消息？"</p>
+    </div>
+  </div>
+
+  <div class="input-area">
+    <textarea id="question" rows="1" placeholder="输入问题..." onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();ask()}"></textarea>
+    <button id="ask-btn" onclick="ask()">发送</button>
+  </div>
+</div>
+
+<script>
+var sessionId = 'standalone-' + Date.now() + '-' + Math.random().toString(36).slice(2,6);
+var chatArea = document.getElementById('chat-area');
+
+function ask() {
+  var q = document.getElementById('question').value.trim();
+  if (!q) return;
+  var btn = document.getElementById('ask-btn');
+  var provider = document.getElementById('provider').value;
+
+  // 添加用户消息
+  addMsg('user', q);
+  document.getElementById('question').value = '';
+
+  // 添加加载动画
+  var loadingEl = document.createElement('div');
+  loadingEl.className = 'loading';
+  loadingEl.innerHTML = '<div class="loading-spinner"></div><div>AI 正在检索新闻并分析...</div>';
+  loadingEl.id = 'loading-msg';
+  chatArea.appendChild(loadingEl);
+  chatArea.scrollTop = chatArea.scrollHeight;
+
+  btn.disabled = true; btn.textContent = '思考中...';
+
+  fetch('/api/v1/knowledge/ask', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question: q, provider: provider, sessionId: sessionId })
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(j) {
+    removeLoading();
+    if (j.success) {
+      addMsg('ai', j.data.answer);
+    } else {
+      addMsg('ai', '❌ ' + (j.error || 'AI 问答失败'));
+    }
+  })
+  .catch(function(err) {
+    removeLoading();
+    addMsg('ai', '❌ 请求失败: ' + err.message);
+  })
+  .finally(function() {
+    btn.disabled = false; btn.textContent = '发送';
+  });
+}
+
+function addMsg(role, content) {
+  var el = document.createElement('div');
+  el.className = 'msg ' + (role === 'user' ? 'user' : 'ai');
+  el.innerHTML = formatMsg(content);
+  chatArea.appendChild(el);
+  chatArea.scrollTop = chatArea.scrollHeight;
+  // 限制消息数量
+  var msgs = chatArea.querySelectorAll('.msg');
+  if (msgs.length > 30) msgs[0].remove();
+}
+
+function removeLoading() {
+  var el = document.getElementById('loading-msg');
+  if (el) el.remove();
+}
+
+function formatMsg(text) {
+  // 简单 markdown 渲染
+  if (!text) return '';
+  return text
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.*?)\*/g, '<em>$1</em>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\n/g, '<br>');
+}
+
+// 自动调整输入框高度
+document.getElementById('question').addEventListener('input', function() {
+  this.style.height = 'auto';
+  this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+});
+
+// 新对话按钮
+document.getElementById('new-chat-btn').onclick = function() {
+  sessionId = 'standalone-' + Date.now() + '-' + Math.random().toString(36).slice(2,6);
+  chatArea.innerHTML = '<div class="welcome"><h2>🤖 AI 财经问答</h2><p>已开始新对话。基于知识库中的新闻，向我提问。</p></div>';
+};
+</script>
+</body>
+</html>

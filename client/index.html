@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>gupaio-agent — 投研中台</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+</head>
+<body>
+
+  <!-- 导航栏 -->
+  <nav class="navbar">
+    <a href="/" class="logo">
+      <span class="mark">G</span> gupaio-agent
+    </a>
+    <div class="nav-tabs" id="nav-tabs">
+      <button class="nav-tab active" data-tab="market">📊 行情</button>
+      <button class="nav-tab" data-tab="news">📰 新闻</button>
+      <button class="nav-tab" data-tab="analysis">📈 分析</button>
+      <button class="nav-tab" data-tab="backtest">🔬 回测</button>
+      <button class="nav-tab" data-tab="quant">🧪 量化</button>
+      <button class="nav-tab" data-tab="trading">📊 实盘</button>
+      <button class="nav-tab" data-tab="knowledge">📚 知识库</button>
+    </div>
+    <div class="status-dot">
+      <span class="dot"></span>
+      <span class="status-text">已连接</span>
+      <span id="live-clock" class="live-clock">--</span>
+    </div>
+  </nav>
+
+  <!-- 内容区 -->
+  <div class="container">
+
+    <!-- 行情标签 -->
+    <section class="tab-content active" id="tab-market">
+      <div class="dashboard">
+        <div class="panel" id="section-market">
+          <h2>行情监控 <span id="snapshot-time" style="font-size:11px;color:var(--text-muted);margin-left:auto;font-weight:400;"></span></h2>
+          <table class="stock-table">
+            <thead>
+              <tr><th>代码</th><th style="text-align:right">价格</th><th style="text-align:right">涨跌</th><th style="text-align:right">涨跌幅</th></tr>
+            </thead>
+            <tbody id="stock-tbody">
+              <tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:40px;">加载中...</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="panel" id="section-risk">
+          <h2>风控状态 <span id="risk-light" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--text-muted);margin-left:8px;"></span></h2>
+          <div class="portfolio-metrics" id="risk-metrics">
+            <div class="portfolio-metric-item"><div class="pm-label">当前回撤</div><div class="pm-value" id="risk-drawdown">0.00%</div></div>
+            <div class="portfolio-metric-item"><div class="pm-label">最大回撤</div><div class="pm-value" id="risk-maxdd">0.00%</div></div>
+            <div class="portfolio-metric-item"><div class="pm-label">仓位占比</div><div class="pm-value" id="risk-exposure">0.00%</div></div>
+            <div class="portfolio-metric-item"><div class="pm-label">整体胜率</div><div class="pm-value" id="risk-winrate">--</div></div>
+            <div class="portfolio-metric-item"><div class="pm-label">运行策略</div><div class="pm-value" id="risk-strategies">0 个</div></div>
+            <div class="portfolio-metric-item"><div class="pm-label">累计盈亏</div><div class="pm-value" id="risk-totalpnl">$0.00</div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 新闻标签 -->
+    <section class="tab-content" id="tab-news">
+
+      <!-- 大佬说 -->
+      <div class="bigshots-section" id="section-bigshots">
+        <h2 class="bigshots-heading">
+          <span>💬 大佬说</span>
+          <span class="bigshots-subtitle">最新观点·实时追踪</span>
+        </h2>
+        <div class="bigshots-cards" id="bigshots-cards">
+          <div class="bigshots-loading" style="text-align:center;color:var(--text-muted);padding:24px;">加载大佬观点中...</div>
+        </div>
+      </div>
+
+      <!-- 新闻流 -->
+      <div class="dashboard" style="margin-top:0;">
+        <div class="panel full-width" id="section-news">
+          <h2>
+            新闻流
+            <button id="news-refresh" class="btn btn-sm btn-outline" style="margin-left:auto;">🔄 刷新</button>
+            <button id="news-batch" class="btn btn-sm btn-outline" style="margin-left:4px;">📥 批量抓取</button>
+          </h2>
+          <div class="news-scroll">
+            <ul class="news-list" id="news-list">
+              <li style="text-align:center;color:var(--text-muted);padding:40px;">加载中...</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 分析标签 -->
+    <section class="tab-content" id="tab-analysis">
+      <div class="dashboard">
+        <div class="panel full-width" id="section-analysis">
+          <h2>智能分析</h2>
+
+          <form id="analyze-form" class="analyze-form">
+            <div class="field">
+              <label>股票代码</label>
+              <input id="analyze-symbol" type="text" placeholder="NVDA" maxlength="10" required>
+            </div>
+            <div class="field">
+              <label>分析类型</label>
+              <select id="analyze-type">
+                <option value="technical">技术面</option>
+                <option value="fundamental">基本面</option>
+              </select>
+            </div>
+            <button type="submit" id="analyze-btn" class="btn">执行分析</button>
+          </form>
+
+          <div id="analyze-result">
+            <div style="color:var(--text-muted);text-align:center;padding:20px;">
+              输入股票代码，选择分析类型，开始智能分析
+            </div>
+          </div>
+        </div>
+
+        <!-- AI 深度分析面板 -->
+        <div class="panel full-width" id="section-ai-analysis">
+          <h2>
+            🤖 AI 深度分析
+            <span style="font-size:10px;color:var(--text-muted);font-weight:400;margin-left:4px;">Powered by Claude</span>
+          </h2>
+
+          <form id="ai-analyze-form" class="analyze-form">
+            <div class="field">
+              <label>股票代码</label>
+              <input id="ai-analyze-symbol" type="text" placeholder="NVDA" maxlength="10" required>
+            </div>
+            <div class="field">
+              <label>分析类型</label>
+              <select id="ai-analyze-type">
+                <option value="comprehensive">综合分析</option>
+                <option value="market-research">行业研究</option>
+                <option value="earnings-review">财报分析</option>
+                <option value="sentiment-summary">情绪汇总</option>
+              </select>
+            </div>
+            <button type="submit" id="ai-analyze-btn" class="btn">🤖 开始AI分析</button>
+          </form>
+
+          <div id="ai-analyze-result">
+            <div style="color:var(--text-muted);text-align:center;padding:20px;">
+              选择分析类型，点击按钮启动 Claude AI 深度分析<br>
+              <span style="font-size:11px;">分析结果当天内缓存，无需重复调用</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 回测标签 -->
+    <section class="tab-content" id="tab-backtest">
+      <div class="dashboard">
+        <div class="panel full-width" id="section-backtest">
+          <h2>🔬 QuantDinger 策略回测</h2>
+
+          <form id="backtest-form" class="analyze-form">
+            <div class="field">
+              <label>股票代码</label>
+              <input id="bt-symbol" type="text" value="AAPL" maxlength="10" required>
+            </div>
+            <div class="field">
+              <label>策略</label>
+              <select id="bt-strategy" required>
+                <option value="">— 选择策略 —</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>K线周期</label>
+              <select id="bt-timeframe">
+                <option value="1D">日线</option>
+                <option value="1H">小时线</option>
+                <option value="4H">4小时线</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>起始日期</label>
+              <input id="bt-start" type="date" value="2025-01-01">
+            </div>
+            <div class="field">
+              <label>初始资金 (USD)</label>
+              <input id="bt-capital" type="number" value="10000" min="1000" step="1000">
+            </div>
+            <div class="field-row" id="bt-params" style="display:none;">
+              <label>策略参数</label>
+              <div id="bt-param-fields" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+            </div>
+            <button type="submit" id="bt-run-btn" class="btn" disabled>🏃 运行回测</button>
+          </form>
+
+          <!-- 回测结果 -->
+          <div id="bt-result" style="display:none;">
+            <div class="bt-metrics-grid">
+              <div class="bt-metric-card positive"><span class="bt-label">累计收益率</span><span class="bt-value" id="bt-total-return">--</span></div>
+              <div class="bt-metric-card"><span class="bt-label">年化收益</span><span class="bt-value" id="bt-annual-return">--</span></div>
+              <div class="bt-metric-card negative"><span class="bt-label">最大回撤</span><span class="bt-value" id="bt-max-drawdown">--</span></div>
+              <div class="bt-metric-card"><span class="bt-label">夏普比率</span><span class="bt-value" id="bt-sharpe">--</span></div>
+              <div class="bt-metric-card"><span class="bt-label">胜率</span><span class="bt-value" id="bt-win-rate">--</span></div>
+              <div class="bt-metric-card"><span class="bt-label">盈亏比</span><span class="bt-value" id="bt-profit-factor">--</span></div>
+              <div class="bt-metric-card"><span class="bt-label">总交易次数</span><span class="bt-value" id="bt-total-trades">--</span></div>
+              <div class="bt-metric-card"><span class="bt-label">总盈亏 (USD)</span><span class="bt-value" id="bt-total-profit">--</span></div>
+            </div>
+          </div>
+
+          <div id="bt-status" style="text-align:center;padding:20px;color:var(--text-muted);">
+            选择股票和策略，点击运行开始回测
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 量化标签页 ========== -->
+    <section class="tab-content" id="tab-quant">
+      <div class="quant-grid">
+
+        <!-- 策略广场 -->
+        <div class="panel" id="panel-strategies">
+          <h2>📋 策略广场</h2>
+          <div id="strategies-loading" class="panel-placeholder">加载中...</div>
+          <div id="strategies-list" class="strategies-list" style="display:none;"></div>
+          <div id="strategies-error" class="panel-error" style="display:none;"></div>
+        </div>
+
+        <!-- 市场扫描 -->
+        <div class="panel" id="panel-market-scanner">
+          <h2>🔍 市场扫描</h2>
+          <div class="scanner-search">
+            <input type="text" id="qd-search" placeholder="搜索股票代码或名称..." autocomplete="off">
+            <button id="qd-search-btn" class="btn btn-sm">搜索</button>
+          </div>
+          <div class="scanner-section-label">🔥 热门标的</div>
+          <div id="hot-symbols" class="hot-symbols-grid">加载中...</div>
+          <div id="qd-search-result" style="display:none;"></div>
+        </div>
+
+        <!-- AI 量化助手 -->
+        <div class="panel" id="panel-ai-chat">
+          <h2>🤖 AI 量化助手</h2>
+          <div id="chat-messages" class="chat-messages">
+            <div class="chat-msg assistant">
+              <div class="chat-avatar">AI</div>
+              <div class="chat-bubble">你好！我是 QuantDinger AI 量化助手。可以问我市场分析、策略建议、技术指标等问题。试试输入"帮我分析 AAPL 的后市走势"。</div>
+            </div>
+          </div>
+          <div class="chat-input-row">
+            <input type="text" id="chat-input" placeholder="输入你的问题..." autocomplete="off">
+            <button id="chat-send-btn" class="btn">发送</button>
+          </div>
+        </div>
+
+        <!-- 组合概览 -->
+        <div class="panel" id="panel-portfolio">
+          <h2>💰 组合概览</h2>
+          <div id="portfolio-loading" class="panel-placeholder">加载中...</div>
+          <div id="portfolio-content" style="display:none;">
+            <div class="portfolio-metrics" id="portfolio-metrics"></div>
+            <div class="portfolio-positions" id="portfolio-positions" style="display:none;">
+              <div class="scanner-section-label">📌 当前持仓</div>
+              <div id="positions-table"></div>
+            </div>
+          </div>
+          <div id="portfolio-error" class="panel-error" style="display:none;"></div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ========== 实盘交易标签页 ========== -->
+    <section class="tab-content" id="tab-trading">
+      <div class="quant-grid">
+
+        <!-- 策略配置 -->
+        <div class="panel" id="panel-trading-config">
+          <h2>🎯 策略配置
+            <span id="trading-mode-badge" style="font-size:10px;margin-left:auto;padding:2px 8px;border-radius:10px;background:rgba(5,150,105,0.1);color:var(--green);" class="trading-mode-label">模拟盘</span>
+          </h2>
+          <form id="trading-start-form" class="analyze-form">
+            <div class="field">
+              <label>策略</label>
+              <select id="trade-strategy" required>
+                <option value="">— 选择策略 —</option>
+                <option value="ma-crossover">MA 金叉/死叉</option>
+                <option value="rsi-reversal">RSI 超买超卖</option>
+                <option value="bollinger-bounce">布林带反弹</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>交易对</label>
+              <select id="trade-symbol" required>
+                <option value="BTCUSDT">BTC/USDT</option>
+                <option value="ETHUSDT">ETH/USDT</option>
+                <option value="BNBUSDT">BNB/USDT</option>
+                <option value="SOLUSDT">SOL/USDT</option>
+                <option value="XRPUSDT">XRP/USDT</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>K线周期</label>
+              <select id="trade-timeframe">
+                <option value="5m">5分钟</option>
+                <option value="15m" selected>15分钟</option>
+                <option value="1h">1小时</option>
+                <option value="4h">4小时</option>
+                <option value="1d">日线</option>
+              </select>
+            </div>
+            <div id="trade-param-fields" class="field-row" style="display:none;">
+              <label>策略参数</label>
+              <div id="trade-params" style="display:flex;gap:8px;flex-wrap:wrap;"></div>
+            </div>
+            <div class="field">
+              <label>初始资金 (USDT)</label>
+              <input id="trade-capital" type="number" value="10000" min="100" step="1000" style="width:120px;">
+            </div>
+            <button type="submit" id="trade-start-btn" class="btn">▶ 启动策略</button>
+            <button type="button" id="trade-stop-all-btn" class="btn btn-outline" style="display:none;" title="停止所有策略">⏹ 全部停止</button>
+          </form>
+          <div id="trade-config-status" style="margin-top:12px;color:var(--text-muted);font-size:12px;"></div>
+        </div>
+
+        <!-- 实时信号 -->
+        <div class="panel" id="panel-trading-signals">
+          <h2>📈 实时信号
+            <span id="signal-count" style="font-size:11px;color:var(--text-muted);margin-left:auto;font-weight:400;">0 条</span>
+          </h2>
+          <div class="signals-scroll" id="signals-list">
+            <div style="text-align:center;color:var(--text-muted);padding:32px;">
+              启动策略后将在此显示实时交易信号
+            </div>
+          </div>
+        </div>
+
+        <!-- 账户概览 -->
+        <div class="panel" id="panel-trading-account">
+          <h2>💰 账户概览</h2>
+          <div id="trading-account-metrics" class="portfolio-metrics">
+            <div class="portfolio-metric-item">
+              <div class="pm-label">总权益</div>
+              <div class="pm-value">$10,000.00</div>
+            </div>
+            <div class="portfolio-metric-item">
+              <div class="pm-label">可用余额</div>
+              <div class="pm-value">$10,000.00</div>
+            </div>
+            <div class="portfolio-metric-item">
+              <div class="pm-label">总盈亏</div>
+              <div class="pm-value">$0.00</div>
+            </div>
+            <div class="portfolio-metric-item">
+              <div class="pm-label">盈亏%</div>
+              <div class="pm-value">0.00%</div>
+            </div>
+          </div>
+          <button id="trade-reset-btn" class="btn btn-sm btn-outline" style="margin-top:10px;">🔄 重置账户</button>
+        </div>
+
+        <!-- 持仓管理 -->
+        <div class="panel" id="panel-trading-positions">
+          <h2>📋 持仓管理
+            <span id="position-count" style="font-size:11px;color:var(--text-muted);margin-left:auto;font-weight:400;">0 个</span>
+          </h2>
+          <div class="signals-scroll">
+            <table class="positions-table" id="trading-positions-table">
+              <thead><tr><th>交易对</th><th>数量</th><th>开仓价</th><th>方向</th><th>盈亏%</th></tr></thead>
+              <tbody>
+                <tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:32px;">暂无持仓</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- 交易记录面板（全宽） -->
+      <div class="panel full-width" id="panel-trade-history" style="margin-top:16px;">
+        <h2>📋 交易记录
+          <span id="trade-stats-bar" style="font-size:11px;color:var(--text-muted);margin-left:auto;font-weight:400;"></span>
+          <select id="trade-filter-strategy" style="margin-left:12px;font-size:11px;padding:3px 8px;background:var(--bg-surface);border:1px solid var(--border);border-radius:4px;">
+            <option value="">全部策略</option>
+          </select>
+          <button id="trade-clear-btn" class="btn btn-sm btn-outline" style="margin-left:8px;" title="清空记录">🗑</button>
+        </h2>
+        <div class="signals-scroll" style="max-height:300px;">
+          <table class="positions-table" id="trade-history-table">
+            <thead>
+              <tr><th>时间</th><th>策略</th><th>交易对</th><th>方向</th><th>价格</th><th>数量</th><th>盈亏</th><th>原因</th></tr>
+            </thead>
+            <tbody id="trade-history-tbody">
+              <tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:28px;">暂无交易记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- ========== 知识库标签页 ========== -->
+    <section class="tab-content" id="tab-knowledge">
+      <div style="display:flex;gap:16px;margin-top:4px;">
+
+        <!-- 左侧：搜索+结果 -->
+        <div style="flex:1.5;display:flex;flex-direction:column;gap:12px;">
+
+          <!-- 搜索栏 -->
+          <div class="panel" id="panel-kb-search">
+            <h2>🔍 新闻检索
+              <button id="kb-graph-toggle" class="btn btn-sm btn-outline" style="margin-left:auto;">📊 图谱</button>
+            </h2>
+            <div class="analyze-form" id="kb-search-form" style="margin-bottom:0;">
+              <div class="field"><input id="kb-query" type="text" placeholder="搜索关键词..." style="min-width:200px;"></div>
+              <div class="field">
+                <select id="kb-ticker"><option value="">全部标的</option><option>AAPL</option><option>TSLA</option><option>NVDA</option><option>MSFT</option><option>AMZN</option><option>GOOGL</option><option>ORCL</option></select>
+              </div>
+              <div class="field">
+                <select id="kb-sentiment"><option value="">全部情绪</option><option value="positive">利好</option><option value="negative">利空</option><option value="neutral">中性</option></select>
+              </div>
+              <button type="submit" id="kb-search-btn" class="btn">搜索</button>
+            </div>
+          </div>
+
+          <!-- 统计条 -->
+          <div id="kb-stats-bar" style="font-size:11px;color:var(--text-muted);padding:0 8px;">加载中...</div>
+
+          <!-- 图谱视图 -->
+          <div class="panel" id="panel-kb-graph" style="display:none;min-height:500px;">
+            <div id="kb-graph-container" style="width:100%;height:500px;"></div>
+          </div>
+
+          <!-- 结果列表 -->
+          <div class="panel" id="panel-kb-results" style="flex:1;">
+            <div class="signals-scroll" style="max-height:600px;" id="kb-results-list">
+              <div style="text-align:center;color:var(--text-muted);padding:40px;">输入关键词搜索新闻</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 右侧：AI 问答 -->
+        <div style="flex:1;display:flex;flex-direction:column;gap:12px;">
+          <div class="panel" id="panel-kb-ask" style="flex:1;display:flex;flex-direction:column;">
+            <h2>🤖 AI 问答</h2>
+            <div id="kb-answer-area" style="flex:1;overflow-y:auto;max-height:500px;padding:8px 0;font-size:13px;line-height:1.6;color:var(--text-secondary);">
+              基于知识库中的新闻，向我提问。例如：<br><br>
+              • "最近NVDA有什么利好消息？"<br>
+              • "Apple被报道了哪些风险？"<br>
+              • "特斯拉近期市场情绪如何？"
+            </div>
+            <div class="chat-input-row" style="margin-top:auto;">
+              <select id="kb-provider" style="width:90px;background:var(--bg-surface);border:1px solid var(--border);color:var(--text);padding:8px;border-radius:var(--radius);font-size:12px;">
+                <option value="auto">自动</option>
+                <option value="deepseek">DeepSeek</option>
+                <option value="openai">GPT</option>
+              </select>
+              <input type="text" id="kb-question" placeholder="基于新闻库提问..." autocomplete="off">
+              <button id="kb-ask-btn" class="btn">提问</button>
+              <button id="kb-new-chat-btn" class="btn btn-sm btn-outline" title="新对话">+</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+  </div>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>
