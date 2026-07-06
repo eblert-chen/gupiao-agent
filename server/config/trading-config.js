@@ -10,6 +10,8 @@ const config = {
   paperCapital: 10000,     // 模拟盘初始资金
   maxPositionPct: 0.2,     // 单笔最大仓位 20%
   maxDrawdownPct: 0.3,     // 最大回撤熔断 30%
+  stopLossPct: 0.05,       // 止损 5%
+  takeProfitPct: 0.15,     // 止盈 15%
 };
 
 function getConfig() {

@@ -83,10 +83,10 @@ function getDb() {
       VALUES (new.rowid, new.title, new.translated_title, new.description, new.summary);
     END;
 
-    -- FTS 同步触发器 (DELETE)
+    -- FTS 同步触发器 (DELETE) — 包含 summary 字段，避免删除后FTS索引残留
     CREATE TRIGGER IF NOT EXISTS news_ad AFTER DELETE ON news_articles BEGIN
-      INSERT INTO news_fts(news_fts, rowid, title, translated_title, description)
-      VALUES ('delete', old.rowid, old.title, old.translated_title, old.description);
+      INSERT INTO news_fts(news_fts, rowid, title, translated_title, description, summary)
+      VALUES ('delete', old.rowid, old.title, old.translated_title, old.description, old.summary);
     END;
 
     CREATE INDEX IF NOT EXISTS idx_news_fetched   ON news_articles(fetched_at);
@@ -194,6 +194,7 @@ function getTradeGroups({ strategy, symbol, limit = 50, offset = 0 } = {}) {
 
 function getStats({ strategy, symbol } = {}) {
   const d = getDb();
+  // 用 WHERE 1=1 前缀确保筛选拼接健壮
   let tradeSql = "SELECT COUNT(*) as total_trades, SUM(CASE WHEN action='sell' AND pnl > 0 THEN 1 ELSE 0 END) as wins, SUM(CASE WHEN action='sell' AND pnl <= 0 THEN 1 ELSE 0 END) as losses, SUM(pnl) as total_pnl FROM trades WHERE action='sell'";
   let groupSql = 'SELECT COUNT(*) as total_groups, SUM(CASE WHEN pnl > 0 THEN 1 ELSE 0 END) as wins, SUM(CASE WHEN pnl <= 0 THEN 1 ELSE 0 END) as losses, SUM(pnl) as total_pnl, AVG(pnl) as avg_pnl, AVG(pnl_pct) as avg_pnl_pct, AVG(holding_minutes) as avg_holding FROM trade_groups WHERE 1=1';
 
@@ -229,8 +230,14 @@ function getStats({ strategy, symbol } = {}) {
   };
 }
 
-function clearTrades() {
+function clearTrades({ before } = {}) {
   const d = getDb();
+  if (before) {
+    // 只删除指定时间之前的记录
+    d.prepare('DELETE FROM trades WHERE created_at < @before').run({ before });
+    d.prepare('DELETE FROM trade_groups WHERE created_at < @before').run({ before });
+    return { cleared: true, before };
+  }
   d.exec('DELETE FROM trades; DELETE FROM trade_groups;');
   return { cleared: true };
 }

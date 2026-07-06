@@ -246,11 +246,11 @@ function runBacktest(ticker, strategyId, params, klines, initialCapital = 10000)
   const avgLoss = losses > 0 ? Math.abs(dailyReturns.filter(r => r < 0).reduce((a,b) => a+b, 0) / losses) : 0;
   const profitFactor = avgLoss > 0 ? (winRate > 0 ? wins * avgWin / (losses * avgLoss) : 0) : totalTrades > 0 ? wins : 0;
 
-  // 夏普比率简化版
+  // 夏普比率 — 年化：用 252 交易日年化因子
   const avgReturn = dailyReturns.length > 0 ? dailyReturns.reduce((a,b) => a+b, 0) / dailyReturns.length : 0;
   const variance = dailyReturns.length > 0 ? dailyReturns.map(r => Math.pow(r - avgReturn, 2)).reduce((a,b) => a+b, 0) / dailyReturns.length : 0;
   const stdDev = Math.sqrt(variance);
-  const sharpeRatio = stdDev > 0 ? (avgReturn / stdDev) * Math.sqrt(dailyReturns.length) : 0;
+  const sharpeRatio = stdDev > 0 ? (avgReturn / stdDev) * Math.sqrt(252) : 0;
 
   const totalCommission = totalTrades * 2 * 0.002 * initialCapital; // 粗略估算
 

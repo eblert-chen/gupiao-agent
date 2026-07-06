@@ -21,6 +21,7 @@ function googleNews(author, keywords) {
   return `https://news.google.com/search?q=${encodeURIComponent(`${author} ${keywords}`)}&hl=zh-CN&gl=CN&ceid=CN:zh-Hans`;
 }
 function cnbc(author, tag) {
+  if (!tag) return googleNews(author, 'CNBC interview');
   return `https://www.cnbc.com/quotes/${tag}`;
 }
 function bloomberg(author) {

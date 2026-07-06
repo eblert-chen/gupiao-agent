@@ -10,7 +10,7 @@ const { STRATEGIES, runBacktest } = require('../services/backtest-engine');
 const QUANT_BASE = process.env.QUANT_BASE || 'http://127.0.0.1:5000';
 let _token = null, _tokenExpires = 0;
 const QD_USER = process.env.QD_USER || 'quantdinger';
-const QD_PASS = process.env.QD_PASS || 'Gupaio2026!';
+const QD_PASS = process.env.QD_PASS || '';
 
 async function ensureToken() {
   const now = Math.floor(Date.now() / 1000);

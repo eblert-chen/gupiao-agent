@@ -111,21 +111,36 @@ function handleRequest(msg) {
 }
 
 // ── Stdio 通信 ───────────────────────────────
+// MCP JSON-RPC 协议：每行一条完整 JSON 消息
 
 const rl = readline.createInterface({ input: process.stdin, terminal: false });
-let buffer = '';
+let pendingBuffer = '';
 
 rl.on('line', (line) => {
-  buffer += line;
+  // 尝试直接解析当前行
   try {
-    const msg = JSON.parse(buffer);
-    buffer = '';
+    const msg = JSON.parse(line);
     const response = handleRequest(msg);
     if (response) {
       process.stdout.write(JSON.stringify(response) + '\n');
     }
+    pendingBuffer = ''; // 重置
+    return;
   } catch (_) {
-    // 等待更多数据
+    // 当前行不是完整 JSON，可能是多行消息的开始
+  }
+
+  // 累积多行（兼容不规范的客户端）
+  pendingBuffer += (pendingBuffer ? '\n' : '') + line;
+  try {
+    const msg = JSON.parse(pendingBuffer);
+    const response = handleRequest(msg);
+    if (response) {
+      process.stdout.write(JSON.stringify(response) + '\n');
+    }
+    pendingBuffer = ''; // 成功解析后重置
+  } catch (_) {
+    // 仍不完整，等待更多数据
   }
 });
 

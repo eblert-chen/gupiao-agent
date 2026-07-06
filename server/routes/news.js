@@ -7,8 +7,7 @@
  */
 const express = require('express');
 const router = express.Router();
-const { fetchLatestNews, batchFetchNews, getCachedNews } = require('../scrapers/news');
-const { onNewsUpdate } = require('../scrapers/news');
+const { fetchLatestNews, batchFetchNews, getCachedNews, broadcastNewsUpdate } = require('../scrapers/news');
 
 // ── 自动定时抓取（每 5 分钟）─────────────────
 const FETCH_INTERVAL_MS = 5 * 60 * 1000;
@@ -138,7 +137,7 @@ router.post('/receive', async (req, res) => {
       cached.items = cached.items.slice(0, 200);
       cached.updatedAt = new Date().toISOString();
       // 触发 WS 广播
-      if (typeof onNewsUpdate === 'function') onNewsUpdate(cached.items);
+      broadcastNewsUpdate(cached.items);
     }
 
     res.json({ success: true, data: { received: normalized.length, added, kbInserted: kbCount } });

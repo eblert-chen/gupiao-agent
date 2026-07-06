@@ -8,12 +8,24 @@
   var protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
   var wsUrl = protocol + '//' + location.host + '/ws';
   var ws, reconnectTimer, quantLoaded = false, tradingLoaded = false;
+  var reconnectDelay = 2000; // 指数退避：2s → 4s → 8s → max 30s
 
   function connectWS() {
     ws = new WebSocket(wsUrl);
-    ws.onopen = function() { console.log('[ws] connected'); updateConnStatus(true); };
+    ws.onopen = function() {
+      console.log('[ws] connected');
+      updateConnStatus(true);
+      reconnectDelay = 2000; // 重置退避
+      // 重连后重新订阅实盘
+      if (typeof subscribeTrading === 'function') subscribeTrading();
+    };
     ws.onmessage = function(e) { try { handleMsg(JSON.parse(e.data)); } catch(_) {} };
-    ws.onclose = function() { console.log('[ws] disconnected'); updateConnStatus(false); reconnectTimer = setTimeout(connectWS, 5000); };
+    ws.onclose = function() {
+      console.log('[ws] disconnected, retrying in ' + (reconnectDelay / 1000) + 's');
+      updateConnStatus(false);
+      reconnectTimer = setTimeout(connectWS, reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, 30000); // 指数退避，上限30s
+    };
     ws.onerror = function() { ws.close(); };
   }
 

@@ -187,6 +187,8 @@ class LiveTradingEngine {
     this.signalHistory = [];       // 最近 200 条信号
     this.wsConnections = new Map(); // symbol:timeframe → { watchLoop, close }
     this._running = false;
+    this._lastPrices = new Map();  // symbol → 最新价格（供 getPositions 计算未实现盈亏）
+    this._mockMomentum = new Map(); // symbol → 动量（按symbol隔离，避免多策略价格联动）
 
     // 模拟盘账户
     this.paperAccount = {
@@ -200,6 +202,11 @@ class LiveTradingEngine {
       trades: [],
     };
 
+    // 风控参数
+    this.maxPositionPct = 0.2;   // 单笔最大仓位 20%
+    this.stopLossPct = 0.05;     // 止损 5%
+    this.takeProfitPct = 0.15;   // 止盈 15%
+
     // 事件回调
     this.onSignal = null;
     this.onPositionUpdate = null;
@@ -211,6 +218,11 @@ class LiveTradingEngine {
     const apiKey = config.apiKey || process.env.BINANCE_API_KEY || '';
     const secret = config.secret || process.env.BINANCE_SECRET || '';
     this.mode = config.mode || 'paper';
+
+    // 风控参数
+    if (config.maxPositionPct) this.maxPositionPct = config.maxPositionPct;
+    if (config.stopLossPct) this.stopLossPct = config.stopLossPct;
+    if (config.takeProfitPct) this.takeProfitPct = config.takeProfitPct;
 
     const exchangeConfig = {
       enableRateLimit: true,
@@ -261,6 +273,8 @@ class LiveTradingEngine {
       entryTime: null,
       trades: [],
       createdAt: new Date().toISOString(),
+      stopLossPrice: 0,         // 止损价
+      takeProfitPrice: 0,       // 止盈价
     };
 
     this.strategies.set(id, entry);
@@ -268,7 +282,7 @@ class LiveTradingEngine {
     // 启动数据流
     await this._startKlineStream(id, normalizedSymbol, tf);
 
-    console.log(`[live-engine] Strategy ${id} started on ${normalizedSymbol} ${tf}`);
+    console.log(`[live-engine] Strategy ${id} started on ${normalizedSymbol} ${tf} (maxPos=${this.maxPositionPct}, SL=${this.stopLossPct}, TP=${this.takeProfitPct})`);
     this._emitStatus();
     return entry;
   }
@@ -413,19 +427,31 @@ class LiveTradingEngine {
               binanceAvailable = false;
               this._useMockData = true;
               console.warn(`[live-engine] Binance ticker failed, switching to mock: ${e.message}`);
-              price = this._generateMockTick(lastPrice);
+              price = this._generateMockTick(lastPrice, symbol);
               timestamp = Date.now();
             }
           } else {
-            price = this._generateMockTick(lastPrice);
+            price = this._generateMockTick(lastPrice, symbol);
             timestamp = Date.now();
           }
 
           lastPrice = price;
+          this._lastPrices.set(symbol, price); // 记录最新价格供 getPositions 使用
           const candle = { time: timestamp, close: price };
 
           for (const entry of this.strategies.values()) {
             if (entry.symbol === symbol && entry.timeframe === timeframe) {
+              // 先检查止盈止损
+              if (entry.position) {
+                const slHit = entry.stopLossPrice > 0 && price <= entry.stopLossPrice;
+                const tpHit = entry.takeProfitPrice > 0 && price >= entry.takeProfitPrice;
+                if (slHit || tpHit) {
+                  const reason = slHit
+                    ? `止损触发: 价格=${price.toFixed(4)} ≤ 止损价=${entry.stopLossPrice.toFixed(4)}`
+                    : `止盈触发: 价格=${price.toFixed(4)} ≥ 止盈价=${entry.takeProfitPrice.toFixed(4)}`;
+                  this._handleSignal(entry, { action: 'sell', price, reason });
+                }
+              }
               const signal = entry.strategy.feed(candle);
               if (signal) {
                 this._handleSignal(entry, signal);
@@ -443,22 +469,24 @@ class LiveTradingEngine {
     watchLoop().catch(err => console.error(`[live-engine] Watch loop crashed:`, err.message));
   }
 
-  /** 生成模拟价格波动 — 带趋势，确保策略能产生信号 */
-  _generateMockTick(lastPrice) {
+  /** 生成模拟价格波动 — 带趋势，确保策略能产生信号（按symbol隔离动量） */
+  _generateMockTick(lastPrice, symbol) {
     const volatility = 0.015; // 1.5% 波动
-    // 初始化动量：随机非零方向，避免价格长时间不动
-    if (!this._mockMomentum) {
-      this._mockMomentum = (Math.random() - 0.5) * 2;
-      if (Math.abs(this._mockMomentum) < 0.3) this._mockMomentum = 0.5; // 保底
+    // 按 symbol 隔离动量，避免多策略价格联动
+    if (!this._mockMomentum.has(symbol)) {
+      let m = (Math.random() - 0.5) * 2;
+      if (Math.abs(m) < 0.3) m = 0.5; // 保底
+      this._mockMomentum.set(symbol, m);
     }
+    let momentum = this._mockMomentum.get(symbol);
     // 70% 概率延续趋势，30% 反转
     if (Math.random() > 0.3) {
-      // 延续趋势（小幅抖动）
-      this._mockMomentum += (Math.random() - 0.5) * 0.4;
+      momentum += (Math.random() - 0.5) * 0.4;
     } else {
-      this._mockMomentum = (Math.random() - 0.5) * 2; // 反转方向
+      momentum = (Math.random() - 0.5) * 2;
     }
-    const change = this._mockMomentum * volatility * lastPrice;
+    this._mockMomentum.set(symbol, momentum);
+    const change = momentum * volatility * lastPrice;
     const newPrice = +(lastPrice + change).toFixed(2);
     return Math.max(newPrice, 1);
   }
@@ -539,18 +567,21 @@ class LiveTradingEngine {
       const price = sigObj.price;
       const account = this._getAccount();
 
-      // 计算仓位：使用可用资金的 95%（留 5% 缓冲）
-      const availableCapital = account.balance * 0.95;
+      // 仓位控制：使用可用资金的 maxPositionPct 比例（默认20%），不再全押
+      const availableCapital = account.balance * this.maxPositionPct;
       const qty = availableCapital / price;
 
       if (qty * price <= 0) {
-        console.log(`[live-engine] Insufficient balance for buy`);
+        console.log(`[live-engine] Insufficient balance for buy (balance=${account.balance}, maxPos=${this.maxPositionPct})`);
         return;
       }
 
       entry.position = true;
       entry.entryPrice = price;
       entry.entryTime = sigObj.timestamp;
+      // 设置止损止盈价
+      entry.stopLossPrice = +(price * (1 - this.stopLossPct)).toFixed(4);
+      entry.takeProfitPrice = +(price * (1 + this.takeProfitPct)).toFixed(4);
 
       if (this.mode === 'paper') {
         const cost = qty * price * (1 + this._getFee('buy'));
@@ -567,6 +598,7 @@ class LiveTradingEngine {
       sigObj.executed = true;
       sigObj.qty = qty;
       entry.trades.push({ ...sigObj });
+      if (entry.trades.length > 200) entry.trades = entry.trades.slice(-200); // 防OOM
       // SQLite 记录买入
       try {
         entry._lastBuyId = sigObj.id;
@@ -598,10 +630,13 @@ class LiveTradingEngine {
 
       entry.position = false;
       entry.entryPrice = 0;
+      entry.stopLossPrice = 0;
+      entry.takeProfitPrice = 0;
       sigObj.executed = true;
       sigObj.qty = qty;
       sigObj.entryPrice = entry._lastBuyPrice;
       entry.trades.push({ ...sigObj });
+      if (entry.trades.length > 200) entry.trades = entry.trades.slice(-200); // 防OOM
       // SQLite 记录卖出 + 配对生成 trade_group
       try {
         insertTrade(sigObj);
@@ -636,15 +671,37 @@ class LiveTradingEngine {
     const entry = this.strategies.get(strategyId);
     if (!entry || !entry.position) return;
 
-    // 获取当前价格
+    // 优先用最新缓存价格，避免异步 fetchTicker 静默失败
+    const lastPrice = this._lastPrices.get(symbol);
+    if (lastPrice) {
+      this._handleSignal(entry, {
+        action: 'sell',
+        price: lastPrice,
+        reason: `平仓: ${reason}`,
+      });
+      return;
+    }
+
+    // 缓存无价格时才走 fetchTicker，并正确处理错误
     this.exchange.fetchTicker(symbol).then(ticker => {
       const price = ticker.last;
+      this._lastPrices.set(symbol, price);
       this._handleSignal(entry, {
         action: 'sell',
         price,
         reason: `平仓: ${reason}`,
       });
-    }).catch(() => {});
+    }).catch(err => {
+      console.error(`[live-engine] _closePosition failed for ${symbol}: ${err.message}`);
+      // 用开仓价兜底，避免持仓无法平掉
+      if (entry.entryPrice > 0) {
+        this._handleSignal(entry, {
+          action: 'sell',
+          price: entry.entryPrice,
+          reason: `平仓(兜底开仓价): ${reason}`,
+        });
+      }
+    });
   }
 
   async _placeLiveOrder(symbol, side, qty, price) {
@@ -671,8 +728,8 @@ class LiveTradingEngine {
     if (this.mode === 'paper') {
       let unrealizedPnl = 0;
       for (const [sym, pos] of this.paperAccount.positions) {
-        const lastTrade = this.paperAccount.trades.filter(t => t.symbol === sym).pop();
-        const currentPrice = lastTrade ? lastTrade.price : pos.avgPrice;
+        // 用最新缓存价格计算未实现盈亏
+        const currentPrice = this._lastPrices.get(sym) || pos.avgPrice;
         unrealizedPnl += pos.qty * (currentPrice - pos.avgPrice);
       }
       this.paperAccount.totalEquity = this.paperAccount.balance + unrealizedPnl;
@@ -715,6 +772,8 @@ class LiveTradingEngine {
         params: entry.params,
         position: entry.position,
         entryPrice: entry.entryPrice,
+        stopLossPrice: entry.stopLossPrice,
+        takeProfitPrice: entry.takeProfitPrice,
         trades: entry.trades.length,
         runningSince: entry.createdAt,
       });
@@ -724,6 +783,11 @@ class LiveTradingEngine {
       strategies,
       signalCount: this.signalHistory.length,
       account: this._getAccount(),
+      risk: {
+        maxPositionPct: this.maxPositionPct,
+        stopLossPct: this.stopLossPct,
+        takeProfitPct: this.takeProfitPct,
+      },
     };
   }
 
@@ -735,15 +799,17 @@ class LiveTradingEngine {
     if (this.mode === 'paper') {
       const positions = [];
       for (const [symbol, pos] of this.paperAccount.positions) {
+        // 用最新缓存价格计算未实现盈亏，而非开仓价
+        const currentPrice = this._lastPrices.get(symbol) || pos.avgPrice;
+        const unrealizedPnl = pos.qty * (currentPrice - pos.avgPrice);
         positions.push({
           symbol,
           qty: pos.qty,
           avgPrice: pos.avgPrice,
           side: pos.side,
           openedAt: pos.openedAt,
-          // 用最近信号价格近似
-          currentPrice: pos.avgPrice,
-          unrealizedPnl: 0,
+          currentPrice,
+          unrealizedPnl: +unrealizedPnl.toFixed(2),
         });
       }
       return positions;
@@ -763,7 +829,9 @@ class LiveTradingEngine {
       trades: [],
     };
     this.signalHistory = [];
-    console.log(`[live-engine] Paper account reset with $${capital}`);
+    this._lastPrices = new Map();
+    this._mockMomentum = new Map();
+    console.log(`[live-engine] Paper account reset with ${capital}`);
   }
 
   // ── 事件触发器 ─────────────────────────────────

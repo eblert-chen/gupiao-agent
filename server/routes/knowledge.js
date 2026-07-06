@@ -7,18 +7,21 @@ const { searchNews, getStats, getTimeline } = require('../services/knowledge-db'
 const { summarizePending } = require('../services/summarizer');
 
 // 会话上下文管理（内存，保留最近 10 轮）
+// 用 Map<sessionId, { messages: [], lastActivity: number }> 避免 hack 数组挂属性
 const sessions = new Map();
 const MAX_HISTORY = 10;
 
 function getSession(id) {
-  if (!sessions.has(id)) sessions.set(id, []);
-  return sessions.get(id);
+  if (!sessions.has(id)) sessions.set(id, { messages: [], lastActivity: Date.now() });
+  const s = sessions.get(id);
+  s.lastActivity = Date.now();
+  return s.messages;
 }
 // 清理过期会话（1小时无活动）
 setInterval(() => {
   const cutoff = Date.now() - 3600000;
-  for (const [id, msgs] of sessions) {
-    if (msgs._lastActivity && msgs._lastActivity < cutoff) sessions.delete(id);
+  for (const [id, s] of sessions) {
+    if (s.lastActivity < cutoff) sessions.delete(id);
   }
 }, 600000);
 
@@ -80,8 +83,7 @@ router.post('/ask', async (req, res) => {
 
     // 2. 获取会话历史
     const sid = sessionId || 'default';
-    const history = getSession(sid);
-    history._lastActivity = Date.now();
+    const history = getSession(sid); // 已自动更新 lastActivity
 
     // 3. 构建上下文
     const context = articles.map(a =>

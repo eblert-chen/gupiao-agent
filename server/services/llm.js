@@ -58,25 +58,6 @@ async function chatCompletion(promptOrMessages, opts = {}) {
 
 // ── 辅助 ──────────────────────────────────
 
-/** 从 Codex auth.json 读取 access_token（ChatGPT 账号的 API 凭证） */
-function _getCodexAccessToken() {
-  try {
-    const os = require('os');
-    const authPath = require('path').join(os.homedir(), '.codex', 'auth.json');
-    const auth = JSON.parse(require('fs').readFileSync(authPath, 'utf8'));
-    const token = auth?.tokens?.access_token;
-    if (token && Date.now() < _jwtExp(token) * 1000) return token;
-    return null;
-  } catch (_) { return null; }
-}
-
-function _jwtExp(token) {
-  try {
-    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString('utf8'));
-    return payload.exp || 0;
-  } catch (_) { return 0; }
-}
-
 function promptFromMessages(messages) {
   return messages.map(m => m.role + ': ' + m.content).join('\n\n');
 }
@@ -84,11 +65,27 @@ function promptFromMessages(messages) {
 // ── API (OpenAI 兼容) ──────────────────────
 
 /**
- * 调用 OpenAI 兼容 API
+ * 调用 OpenAI 兼容 API（含 1 次重试）
  * @param {boolean} [opts.useProxy] - 是否走 HTTP_PROXY 代理（仅海外 API 需要）
  */
 async function _callAPI(messages, apiKey, baseUrl, model, opts) {
   const useProxy = opts?.useProxy !== false && (process.env.HTTPS_PROXY || process.env.HTTP_PROXY);
+
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await _callAPIOnce(messages, apiKey, baseUrl, model, opts, useProxy);
+    } catch (err) {
+      lastErr = err;
+      // 4xx 错误（认证/参数）不重试
+      if (err.message && /\bAPI 4\d\d\b/.test(err.message)) break;
+      if (attempt === 0) console.warn('[llm] API call failed, retrying:', err.message);
+    }
+  }
+  throw lastErr;
+}
+
+async function _callAPIOnce(messages, apiKey, baseUrl, model, opts, useProxy) {
   const body = JSON.stringify({
     model,
     messages,

@@ -1,5 +1,5 @@
 /**
- * 新闻爬虫 — CNBC + Yahoo Finance + MarketWatch + 华尔街见闻 + 模拟降级
+ * 新闻爬虫 — CNBC + Yahoo Finance + MarketWatch + 华尔街见闻
  *              每个非中文新闻标题自动翻译为中文
  *
  *  来源状态：
@@ -7,7 +7,7 @@
  *  - Yahoo Finance   ✅ feeds.finance.yahoo.com 国内可通
  *  - MarketWatch     ✅ feeds.marketwatch.com → Dow Jones CDN 国内可通
  *  - 华尔街见闻        ✅ API 国内可通（中文源，无需翻译）
- *  - Investing.com   ❌ 403 Cloudflare 盾，静默跳过
+ *  - Investing.com   ❌ 403 Cloudflare 盾，已移除
  */
 const { XMLParser } = require('fast-xml-parser');
 
@@ -32,10 +32,6 @@ const RSS_SOURCES = [
     name: 'MarketWatch',
     url: 'https://feeds.marketwatch.com/marketwatch/topstories/',
   },
-  {
-    name: 'Investing.com',
-    url: 'https://www.investing.com/rss/news.rss',
-  },
 ];
 
 // ── 华尔街见闻 API ─────────────────────────────
@@ -56,6 +52,13 @@ let onNewsUpdateCallback = null;
 /** 注册新闻更新回调（供 server/index.js 绑定 WS 广播） */
 function onNewsUpdate(cb) {
   onNewsUpdateCallback = cb;
+}
+
+/** 触发新闻更新广播（供 /receive 端点调用） */
+function broadcastNewsUpdate(items) {
+  if (typeof onNewsUpdateCallback === 'function') {
+    onNewsUpdateCallback(items);
+  }
 }
 
 // ── 7 只关注股票及其关键词 ──────────────────
@@ -231,16 +234,16 @@ async function translateTitle(text) {
     }
   } catch { /* fall below */ }
 
-  // 3) 关键词降级
+  // 3) 关键词降级 — 返回带标签的摘要，避免 translatedTitle === title
   const t = text.toLowerCase();
-  if (t.includes('nvidia') || t.includes('blackwell') || t.includes('gpu')) return '【英伟达】' + text;
-  if (t.includes('apple') || t.includes('iphone') || t.includes('mac')) return '【苹果】' + text;
-  if (t.includes('tesla') || t.includes('elon musk') || t.includes('cybertruck') || t.includes('fsd')) return '【特斯拉】' + text;
-  if (t.includes('microsoft') || t.includes('azure') || t.includes('copilot')) return '【微软】' + text;
-  if (t.includes('amazon') || t.includes('aws') || t.includes('alexa')) return '【亚马逊】' + text;
-  if (t.includes('google') || t.includes('alphabet') || t.includes('gemini')) return '【谷歌】' + text;
-  if (t.includes('oracle') || t.includes('orcl')) return '【甲骨文】' + text;
-  return text; // 不翻译也比 [EN] 好
+  if (t.includes('nvidia') || t.includes('blackwell') || t.includes('gpu')) return '【英伟达】相关新闻';
+  if (t.includes('apple') || t.includes('iphone') || t.includes('mac')) return '【苹果】相关新闻';
+  if (t.includes('tesla') || t.includes('elon musk') || t.includes('cybertruck') || t.includes('fsd')) return '【特斯拉】相关新闻';
+  if (t.includes('microsoft') || t.includes('azure') || t.includes('copilot')) return '【微软】相关新闻';
+  if (t.includes('amazon') || t.includes('aws') || t.includes('alexa')) return '【亚马逊】相关新闻';
+  if (t.includes('google') || t.includes('alphabet') || t.includes('gemini')) return '【谷歌】相关新闻';
+  if (t.includes('oracle') || t.includes('orcl')) return '【甲骨文】相关新闻';
+  return ''; // 翻译失败返回空，而非原文
 }
 
 async function batchTranslate(items) {
@@ -399,34 +402,30 @@ async function fetchLatestNews() {
   console.log('[news] Fetching latest news from all sources...');
 
   try {
+    // 并发抓取所有源（每个源内部已有 15s 超时保护）
     const fetchers = [
-      { fn: fetchCNBCNews,                                          name: 'CNBC' },
-      { fn: () => fetchRSSSource(RSS_SOURCES[0].url, RSS_SOURCES[0].name),  name: RSS_SOURCES[0].name },
-      { fn: () => fetchRSSSource(RSS_SOURCES[1].url, RSS_SOURCES[1].name),  name: RSS_SOURCES[1].name },
-      { fn: () => fetchRSSSource(RSS_SOURCES[2].url, RSS_SOURCES[2].name),  name: RSS_SOURCES[2].name },
-      { fn: fetchWallStreetCNNews,                                  name: '华尔街见闻' },
+      { fn: fetchCNBCNews, name: 'CNBC' },
+      { fn: () => fetchRSSSource(RSS_SOURCES[0].url, RSS_SOURCES[0].name), name: RSS_SOURCES[0].name },
+      { fn: () => fetchRSSSource(RSS_SOURCES[1].url, RSS_SOURCES[1].name), name: RSS_SOURCES[1].name },
+      { fn: fetchWallStreetCNNews, name: '华尔街见闻' },
     ];
 
-    const allItems = [];
-
-    for (let i = 0; i < fetchers.length; i++) {
-      const { fn, name } = fetchers[i];
-      console.log(`[news] Fetching ${name}...`);
-
-      try {
-        const items = await Promise.race([
+    const results = await Promise.allSettled(
+      fetchers.map(({ fn, name }) =>
+        Promise.race([
           fn(),
           new Promise((_, reject) => setTimeout(() => reject(new Error('timeout after 15s')), 15000)),
-        ]);
-        allItems.push(...items);
-        console.log(`[news] ${name}: ${items.length} items`);
-      } catch (err) {
-        console.warn(`[news] ${name} skipped: ${err.message}`);
-      }
+        ]).then(items => ({ name, items }))
+      )
+    );
 
-      // 每个源之间间隔 1 秒
-      if (i < fetchers.length - 1) {
-        await new Promise(r => setTimeout(r, 1000));
+    const allItems = [];
+    for (const r of results) {
+      if (r.status === 'fulfilled') {
+        console.log(`[news] ${r.value.name}: ${r.value.items.length} items`);
+        allItems.push(...r.value.items);
+      } else {
+        console.warn(`[news] source skipped: ${r.reason?.message || r.reason}`);
       }
     }
 
@@ -580,4 +579,4 @@ async function batchFetchNews() {
   return { added: allItems.length, total: newsCache.length };
 }
 
-module.exports = { fetchLatestNews, batchFetchNews, getCachedNews, onNewsUpdate, batchTranslate, WATCH_TICKERS };
+module.exports = { fetchLatestNews, batchFetchNews, getCachedNews, onNewsUpdate, broadcastNewsUpdate, batchTranslate, WATCH_TICKERS };

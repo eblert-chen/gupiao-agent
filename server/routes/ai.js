@@ -1,12 +1,11 @@
 /**
  * AI 分析 API 路由
- * POST /api/v1/ai/analyse  — 调 Claude Code 执行 AI 分析（结果按天缓存）
+ * POST /api/v1/ai/analyse  — 调 LLM 执行 AI 分析（结果按天缓存）
  * GET  /api/v1/ai/analyse/:ticker/:type — 查看缓存的分析结果
  */
 
 const express = require('express');
 const router = express.Router();
-const { spawn } = require('child_process');
 const { buildPrompt, TYPE_LABELS } = require('../services/ai-prompts');
 const { fetchPrice } = require('../scrapers/prices');
 const { getCachedNews } = require('../scrapers/news');
@@ -59,57 +58,6 @@ async function collectContext(ticker) {
     news: (newsData && newsData.items) ? newsData.items : [],
     bigshots: relevantBigshots,
   };
-}
-
-// ── 调 Claude Code 进程 ─────────────────────────
-function runClaudeCode(prompt) {
-  return new Promise((resolve, reject) => {
-    const claudeCmd = process.platform === 'win32' ? 'claude.cmd' : 'claude';
-
-    // 裁剪 prompt 避免 Windows 命令行长度限制（~8191 chars）
-    // 业务 prompt 本身通常 1000-2000 chars，足够用
-    const safePrompt = prompt.length > 6000 ? prompt.substring(0, 6000) + '\n\n[提示：上下文已截断]' : prompt;
-
-    // 作为命令行参数直接传
-    const child = spawn(claudeCmd, [
-      '--print',
-      '--permission-mode', 'bypassPermissions',
-      safePrompt,
-    ], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      timeout: 180_000,
-      shell: true,
-    });
-
-    let stdout = '';
-    let stderr = '';
-
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => {
-      stdout += chunk;
-    });
-
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk) => {
-      stderr += chunk;
-    });
-
-    child.on('close', (code) => {
-      if (code === 0) {
-        resolve(stdout.trim());
-      } else {
-        reject(new Error(`Claude Code exited with code ${code}: ${stderr || 'unknown error'}`));
-      }
-    });
-
-    child.on('error', (err) => {
-      if (err.code === 'ENOENT') {
-        reject(new Error('claude CLI not found. Please install Claude Code: npm install -g @anthropic-ai/claude-code'));
-      } else {
-        reject(err);
-      }
-    });
-  });
 }
 
 // ── 验证分析类型 ──────────────────────────────

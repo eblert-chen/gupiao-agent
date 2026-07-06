@@ -40,8 +40,10 @@ function insertArticles(articles) {
 function searchNews({ q, ticker: _tkr, sentiment, source, from, to, limit = 20, offset = 0 } = {}) {
   let ticker = _tkr; // 允许后面被自动识别覆盖
   const db = getDb();
-  let sql, params = {};
+  let params = {};
 
+  // ── 构建查询：baseFrom + where 条件 ──
+  let baseFrom, baseWhere;
   if (q && q.trim()) {
     // 智能识别：如果查询包含股票代码，自动加 ticker 过滤
     if (!ticker) {
@@ -49,49 +51,58 @@ function searchNews({ q, ticker: _tkr, sentiment, source, from, to, limit = 20, 
       if (tm) ticker = tm[0].replace(/[^A-Z]/g, '');
     }
     // FTS5 搜索 — 转小写以匹配 FTS5 的 unicode61 tokenizer
-    sql = `SELECT a.*, rank FROM news_fts f JOIN news_articles a ON f.rowid = a.rowid WHERE news_fts MATCH @query`;
+    baseFrom = 'FROM news_fts f JOIN news_articles a ON f.rowid = a.rowid';
+    baseWhere = 'WHERE news_fts MATCH @query';
     params.query = q.trim().toLowerCase().split(/\s+/).join(' AND ');
   } else {
-    sql = 'SELECT a.*, NULL as rank FROM news_articles a WHERE 1=1';
+    baseFrom = 'FROM news_articles a';
+    baseWhere = 'WHERE 1=1';
   }
 
-  if (ticker)    { sql += ' AND a.tickers LIKE @ticker'; params.ticker = '%"' + ticker + '"%'; }
-  if (sentiment) { sql += ' AND a.sentiment = @sentiment'; params.sentiment = sentiment; }
-  if (source)    { sql += ' AND a.source = @source'; params.source = source; }
-  if (from)      { sql += ' AND a.fetched_at >= @from'; params.from = from; }
-  if (to)        { sql += ' AND a.fetched_at <= @to'; params.to = to; }
+  let whereExtra = '';
+  if (ticker)    { whereExtra += ' AND a.tickers LIKE @ticker'; params.ticker = '%"' + ticker + '"%'; }
+  if (sentiment) { whereExtra += ' AND a.sentiment = @sentiment'; params.sentiment = sentiment; }
+  if (source)    { whereExtra += ' AND a.source = @source'; params.source = source; }
+  if (from)      { whereExtra += ' AND a.fetched_at >= @from'; params.from = from; }
+  if (to)        { whereExtra += ' AND a.fetched_at <= @to'; params.to = to; }
 
-  // 计数
-  const countSql = sql.replace(/SELECT a\.\*.*?FROM/, 'SELECT COUNT(*) as total FROM');
+  // 计数 — 显式构建，不依赖正则替换
+  const countSql = 'SELECT COUNT(*) as total ' + baseFrom + ' ' + baseWhere + whereExtra;
   const { total } = db.prepare(countSql).get(params) || { total: 0 };
 
-  sql += ' ORDER BY a.fetched_at DESC LIMIT @limit OFFSET @offset';
-  params.limit = limit;
-  params.offset = offset;
-
-  const rows = db.prepare(sql).all(params);
+  // 查询
+  const selectSql = 'SELECT a.*, NULL as rank ' + baseFrom + ' ' + baseWhere + whereExtra +
+    ' ORDER BY a.fetched_at DESC LIMIT @limit OFFSET @offset';
+  const rows = db.prepare(selectSql).all({ ...params, limit, offset });
 
   // FTS5 降级：如果没结果，用 ticker 过滤或 LIKE 搜索
   if (rows.length === 0 && q && q.trim()) {
-    let likeSql, likeParams = {};
-    
+    let likeBaseFrom, likeBaseWhere, likeParams = {};
+
     if (ticker) {
       // 有 ticker：直接按 ticker 查，不需要文本匹配
-      likeSql = 'SELECT a.*, NULL as rank FROM news_articles a WHERE a.tickers LIKE @ticker';
+      likeBaseFrom = 'FROM news_articles a';
+      likeBaseWhere = 'WHERE a.tickers LIKE @ticker';
       likeParams.ticker = '%"' + ticker + '"%';
     } else {
       // 无 ticker：按分词 LIKE 搜索
       const words = q.trim().split(/\s+/).filter(w => w.length > 0);
       const likeParts = words.map((w, i) => '(a.title LIKE @w' + i + ' OR a.translated_title LIKE @w' + i + ' OR a.description LIKE @w' + i + ' OR a.tickers LIKE @w' + i + ')');
-      likeSql = 'SELECT a.*, NULL as rank FROM news_articles a WHERE (' + likeParts.join(' OR ') + ')';
+      likeBaseFrom = 'FROM news_articles a';
+      likeBaseWhere = 'WHERE (' + likeParts.join(' OR ') + ')';
       words.forEach((w, i) => { likeParams['w' + i] = '%' + w.replace(/[%_]/g, '') + '%'; });
     }
-    if (sentiment) { likeSql += ' AND a.sentiment = @sentiment'; likeParams.sentiment = sentiment; }
-    if (source)    { likeSql += ' AND a.source = @source'; likeParams.source = source; }
-    if (from)      { likeSql += ' AND a.fetched_at >= @from'; likeParams.from = from; }
-    if (to)        { likeSql += ' AND a.fetched_at <= @to'; likeParams.to = to; }
-    const likeTotal = db.prepare(likeSql.replace(/SELECT a\.\*.*?FROM/, 'SELECT COUNT(*) as total FROM')).get(likeParams);
-    const likeRows = db.prepare(likeSql + ' ORDER BY a.fetched_at DESC LIMIT @limit OFFSET @offset').all({ ...likeParams, limit, offset });
+    let likeExtra = '';
+    if (sentiment) { likeExtra += ' AND a.sentiment = @sentiment'; likeParams.sentiment = sentiment; }
+    if (source)    { likeExtra += ' AND a.source = @source'; likeParams.source = source; }
+    if (from)      { likeExtra += ' AND a.fetched_at >= @from'; likeParams.from = from; }
+    if (to)        { likeExtra += ' AND a.fetched_at <= @to'; likeParams.to = to; }
+
+    const likeCountSql = 'SELECT COUNT(*) as total ' + likeBaseFrom + ' ' + likeBaseWhere + likeExtra;
+    const likeTotal = db.prepare(likeCountSql).get(likeParams);
+    const likeRowsSql = 'SELECT a.*, NULL as rank ' + likeBaseFrom + ' ' + likeBaseWhere + likeExtra +
+      ' ORDER BY a.fetched_at DESC LIMIT @limit OFFSET @offset';
+    const likeRows = db.prepare(likeRowsSql).all({ ...likeParams, limit, offset });
 
     // 还是 0？最后兜底：检测查询中的已知公司名/关键词
     if ((likeTotal?.total || 0) === 0) {
@@ -100,11 +111,13 @@ function searchNews({ q, ticker: _tkr, sentiment, source, from, to, limit = 20, 
       const found = hints.filter(h => q.includes(h));
       if (found.length > 0) {
         const hintParts = found.map((h, i) => '(a.title LIKE @h' + i + ' OR a.translated_title LIKE @h' + i + ' OR a.tickers LIKE @h' + i + ')');
-        let hintSql = 'SELECT a.*, NULL as rank FROM news_articles a WHERE (' + hintParts.join(' OR ') + ')';
         let hintParams = {};
         found.forEach((h, i) => { hintParams['h' + i] = '%' + h + '%'; });
-        const hintTotal = db.prepare(hintSql.replace(/SELECT a\.\*.*?FROM/, 'SELECT COUNT(*) as total FROM')).get(hintParams);
-        const hintRows = db.prepare(hintSql + ' ORDER BY a.fetched_at DESC LIMIT @limit OFFSET @offset').all({ ...hintParams, limit, offset });
+        const hintCountSql = 'SELECT COUNT(*) as total FROM news_articles a WHERE (' + hintParts.join(' OR ') + ')';
+        const hintTotal = db.prepare(hintCountSql).get(hintParams);
+        const hintRowsSql = 'SELECT a.*, NULL as rank FROM news_articles a WHERE (' + hintParts.join(' OR ') +
+          ') ORDER BY a.fetched_at DESC LIMIT @limit OFFSET @offset';
+        const hintRows = db.prepare(hintRowsSql).all({ ...hintParams, limit, offset });
         return {
           articles: hintRows.map(r => ({ ...r, tickers: JSON.parse(r.tickers || '[]') })),
           total: hintTotal?.total || 0, limit, offset,
